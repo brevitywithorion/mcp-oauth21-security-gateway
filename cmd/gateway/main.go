@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/url"
 	"os"
@@ -36,11 +37,8 @@ var version = "dev"
 const startupTimeout = 30 * time.Second
 
 func main() {
-	showVersion := flag.Bool("version", false, "print the version and exit")
-	flag.Parse()
-	if *showVersion {
-		fmt.Println(version)
-		return
+	if handled, code := handleFlags(os.Args[1:], os.Stdout, os.Stderr); handled {
+		os.Exit(code)
 	}
 
 	logger := slog.New(observability.NewContextHandler(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
@@ -51,6 +49,40 @@ func main() {
 		logger.Error("gateway exited with error", "error", err)
 		os.Exit(1)
 	}
+}
+
+func handleFlags(args []string, stdout, stderr io.Writer) (bool, int) {
+	fs := flag.NewFlagSet("mcp-gateway", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	showVersion := fs.Bool("version", false, "print the version and exit")
+	checkPolicy := fs.String("check-policy", "", "validate a policy file and exit")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return true, 0
+		}
+		return true, 2
+	}
+
+	if *showVersion {
+		_, _ = fmt.Fprintln(stdout, version)
+		return true, 0
+	}
+
+	checkPolicySet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "check-policy" {
+			checkPolicySet = true
+		}
+	})
+	if checkPolicySet {
+		if _, err := policy.LoadFile(*checkPolicy); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return true, 1
+		}
+		return true, 0
+	}
+
+	return false, 0
 }
 
 func run(logger *slog.Logger) error {
