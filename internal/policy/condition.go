@@ -47,6 +47,26 @@ func evalCondition(condition Condition, agent Agent, arguments map[string]any) b
 			return equal
 		}
 		return !equal
+	case "greaterThan", "lessThan":
+		var right any
+		if condition.ValueFrom != "" {
+			right, ok = resolveArgumentPath(condition.ValueFrom, arguments)
+		} else {
+			right, ok = condition.Value, condition.Value != nil
+		}
+		if !ok {
+			return false
+		}
+		leftNumber, leftOK := numericValue(left)
+		rightNumber, rightOK := numericValue(right)
+		if !leftOK || !rightOK {
+			return false
+		}
+		cmp := leftNumber.Cmp(rightNumber)
+		if condition.Operator == "greaterThan" {
+			return cmp > 0
+		}
+		return cmp < 0
 	case "in", "notIn":
 		values, ok := condition.Value.([]any)
 		if !ok {

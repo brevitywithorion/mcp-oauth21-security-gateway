@@ -150,3 +150,117 @@ func TestNumbersCompareExactly(t *testing.T) {
 		}
 	}
 }
+
+func TestEvalConditionNumericComparisons(t *testing.T) {
+	t.Parallel()
+
+	agent := Agent{
+		ID:      "billing-bot",
+		Subject: "agent:billing-bot",
+		Attributes: map[string]any{
+			"max_refund": 100.5,
+			"label":      "tier1",
+		},
+	}
+
+	tests := []struct {
+		name      string
+		condition Condition
+		arguments map[string]any
+		want      bool
+	}{
+		{
+			name:      "greaterThan with value true",
+			condition: Condition{Attribute: "arguments.amount", Operator: "greaterThan", Value: 100},
+			arguments: map[string]any{"amount": 100.01},
+			want:      true,
+		},
+		{
+			name:      "greaterThan with equal value is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "greaterThan", Value: 100},
+			arguments: map[string]any{"amount": 100},
+			want:      false,
+		},
+		{
+			name:      "lessThan with value true",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", Value: 100},
+			arguments: map[string]any{"amount": 99.99},
+			want:      true,
+		},
+		{
+			name:      "lessThan with equal value is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", Value: 100.5},
+			arguments: map[string]any{"amount": json.Number("100.50")},
+			want:      false,
+		},
+		{
+			name:      "negative numbers greaterThan",
+			condition: Condition{Attribute: "arguments.delta", Operator: "greaterThan", Value: -10.5},
+			arguments: map[string]any{"delta": -2.25},
+			want:      true,
+		},
+		{
+			name:      "negative numbers lessThan",
+			condition: Condition{Attribute: "arguments.delta", Operator: "lessThan", Value: -2.25},
+			arguments: map[string]any{"delta": -10.5},
+			want:      true,
+		},
+		{
+			name:      "valueFrom greaterThan agent attribute",
+			condition: Condition{Attribute: "agent.attributes.max_refund", Operator: "greaterThan", ValueFrom: "arguments.amount"},
+			arguments: map[string]any{"amount": 50.25},
+			want:      true,
+		},
+		{
+			name:      "valueFrom lessThan argument comparison",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", ValueFrom: "arguments.limit"},
+			arguments: map[string]any{"amount": 25, "limit": 50},
+			want:      true,
+		},
+		{
+			name:      "valueFrom missing argument is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", ValueFrom: "arguments.limit"},
+			arguments: map[string]any{"amount": 25},
+			want:      false,
+		},
+		{
+			name:      "missing left argument is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "greaterThan", Value: 0},
+			arguments: map[string]any{},
+			want:      false,
+		},
+		{
+			name:      "non-numeric left argument is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "greaterThan", Value: 0},
+			arguments: map[string]any{"amount": "50"},
+			want:      false,
+		},
+		{
+			name:      "non-numeric right valueFrom is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", ValueFrom: "arguments.limit"},
+			arguments: map[string]any{"amount": 25, "limit": "50"},
+			want:      false,
+		},
+		{
+			name:      "boolean left is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "greaterThan", Value: 0},
+			arguments: map[string]any{"amount": true},
+			want:      false,
+		},
+		{
+			name:      "null argument is false",
+			condition: Condition{Attribute: "arguments.amount", Operator: "lessThan", Value: 100},
+			arguments: map[string]any{"amount": nil},
+			want:      false,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := evalCondition(test.condition, agent, test.arguments); got != test.want {
+				t.Fatalf("evalCondition(%+v, %+v) = %v, want %v", test.condition, test.arguments, got, test.want)
+			}
+		})
+	}
+}

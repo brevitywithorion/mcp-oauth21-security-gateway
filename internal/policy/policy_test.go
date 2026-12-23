@@ -329,3 +329,66 @@ func TestExplicitDenyOverridesAllowRegardlessOfOrder(t *testing.T) {
 		t.Fatalf("role matching evaluation = %+v, want allowed", roleAllowed)
 	}
 }
+
+func TestLoadNumericComparisonConditionSchema(t *testing.T) {
+	t.Parallel()
+
+	t.Run("accepts greaterThan and lessThan with numeric value and valueFrom", func(t *testing.T) {
+		t.Parallel()
+		doc := decodeExample(t)
+		tool := doc["tools"].(map[string]any)["tickets.read"].(map[string]any)
+		tool["rules"] = []any{
+			map[string]any{
+				"id":     "allow-small-amount",
+				"effect": "allow",
+				"when": map[string]any{
+					"all": []any{
+						map[string]any{
+							"attribute": "arguments.amount",
+							"operator":  "greaterThan",
+							"value":     -10.5,
+						},
+						map[string]any{
+							"attribute": "arguments.amount",
+							"operator":  "lessThan",
+							"valueFrom": "arguments.limit",
+						},
+					},
+				},
+			},
+		}
+		p, err := Load(encodePolicy(t, doc))
+		if err != nil {
+			t.Fatalf("Load(numeric conditions) error = %v", err)
+		}
+		scopes := []string{"mcp:tools:read", "mcp:tools:call"}
+		if d := p.Authorize("support-triage", scopes, "tickets.read", map[string]any{"amount": 25.5, "limit": 100}); !d.Allowed {
+			t.Fatalf("Authorize(in range) = %+v, want allowed", d)
+		}
+		if d := p.Authorize("support-triage", scopes, "tickets.read", map[string]any{"amount": 100, "limit": 100}); d.Allowed {
+			t.Fatalf("Authorize(equal to limit) = %+v, want denied", d)
+		}
+	})
+
+	for _, operator := range []string{"greaterThan", "lessThan"} {
+		t.Run("rejects text value for "+operator, func(t *testing.T) {
+			t.Parallel()
+			doc := decodeExample(t)
+			tool := doc["tools"].(map[string]any)["tickets.read"].(map[string]any)
+			tool["rules"] = []any{
+				map[string]any{
+					"id":     "bad-text-value",
+					"effect": "allow",
+					"when": map[string]any{
+						"attribute": "arguments.amount",
+						"operator":  operator,
+						"value":     "100",
+					},
+				},
+			}
+			if _, err := Load(encodePolicy(t, doc)); err == nil || !strings.Contains(err.Error(), "schema validation") {
+				t.Fatalf("Load(operator=%q, text value) error = %v, want schema validation error", operator, err)
+			}
+		})
+	}
+}
