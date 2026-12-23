@@ -207,3 +207,87 @@ func TestRedactorValidationAndEdgeCases(t *testing.T) {
 		t.Errorf("Scrub(slice) = %v", got)
 	}
 }
+
+func TestRedactArgumentsInsideListsAndNestedLists(t *testing.T) {
+	t.Parallel()
+
+	redactor, err := NewRedactor([]byte("test-hash-key-0123456789"))
+	if err != nil {
+		t.Fatalf("NewRedactor() error = %v", err)
+	}
+	original := map[string]any{
+		"customers": []any{
+			map[string]any{
+				"id":    "c1",
+				"notes": "private-note-1234",
+				"ssn":   "123-45-6789",
+				"token": "internal-only",
+			},
+			map[string]any{
+				"id":    "c2",
+				"notes": "second-note-5678",
+				"ssn":   "987-65-4321",
+				"token": "remove-me",
+			},
+			"non-object-entry",
+			nil,
+		},
+		"groups": []any{
+			map[string]any{
+				"members": []any{
+					[]any{
+						map[string]any{"notes": "nested-secret-9999"},
+					},
+				},
+			},
+		},
+	}
+
+	rules := []RedactionRule{
+		{Argument: "arguments.customers.notes", Strategy: "mask"},
+		{Argument: "arguments.customers.ssn", Strategy: "hash"},
+		{Argument: "arguments.customers.token", Strategy: "remove"},
+		{Argument: "arguments.groups.members.notes", Strategy: "mask"},
+	}
+
+	redacted := redactor.RedactArguments(original, rules)
+
+	customers := redacted["customers"].([]any)
+	c1 := customers[0].(map[string]any)
+	if c1["notes"] != "****1234" {
+		t.Fatalf("c1.notes = %v, want ****1234", c1["notes"])
+	}
+	if ssn, ok := c1["ssn"].(string); !ok || !strings.HasPrefix(ssn, "hmac-sha256:") || strings.Contains(ssn, "123-45-6789") {
+		t.Fatalf("c1.ssn = %v, want hmac-sha256 digest", c1["ssn"])
+	}
+	if _, exists := c1["token"]; exists {
+		t.Fatalf("c1.token still present after remove: %+v", c1)
+	}
+
+	c2 := customers[1].(map[string]any)
+	if c2["notes"] != "****5678" {
+		t.Fatalf("c2.notes = %v, want ****5678", c2["notes"])
+	}
+	if ssn, ok := c2["ssn"].(string); !ok || !strings.HasPrefix(ssn, "hmac-sha256:") || strings.Contains(ssn, "987-65-4321") {
+		t.Fatalf("c2.ssn = %v, want hmac-sha256 digest", c2["ssn"])
+	}
+	if _, exists := c2["token"]; exists {
+		t.Fatalf("c2.token still present after remove: %+v", c2)
+	}
+
+	nested := redacted["groups"].([]any)[0].(map[string]any)["members"].([]any)[0].([]any)[0].(map[string]any)
+	if nested["notes"] != "****9999" {
+		t.Fatalf("nested.notes = %v, want ****9999", nested["notes"])
+	}
+
+	// Verify the original arguments passed to the upstream MCP server were not mutated.
+	origCustomers := original["customers"].([]any)
+	origC1 := origCustomers[0].(map[string]any)
+	if origC1["notes"] != "private-note-1234" || origC1["ssn"] != "123-45-6789" || origC1["token"] != "internal-only" {
+		t.Fatalf("original c1 was mutated: %+v", origC1)
+	}
+	origNested := original["groups"].([]any)[0].(map[string]any)["members"].([]any)[0].([]any)[0].(map[string]any)
+	if origNested["notes"] != "nested-secret-9999" {
+		t.Fatalf("original nested entry was mutated: %+v", origNested)
+	}
+}

@@ -144,29 +144,36 @@ func (r *Redactor) applyPolicyRule(arguments map[string]any, rule RedactionRule)
 	if len(segments) == 0 {
 		return
 	}
-	current := arguments
-	for _, segment := range segments[:len(segments)-1] {
-		next, ok := current[segment].(map[string]any)
-		if !ok {
+	r.applyPolicyRuleAt(arguments, segments, rule.Strategy)
+}
+
+func (r *Redactor) applyPolicyRuleAt(node any, segments []string, strategy string) {
+	if len(segments) == 0 || node == nil {
+		return
+	}
+	switch typed := node.(type) {
+	case []any:
+		for _, item := range typed {
+			r.applyPolicyRuleAt(item, segments, strategy)
+		}
+	case map[string]any:
+		segment := segments[0]
+		value, exists := typed[segment]
+		if !exists {
 			return
 		}
-		current = next
-	}
-	leaf := segments[len(segments)-1]
-	value, exists := current[leaf]
-	if !exists {
-		return
-	}
-
-	switch rule.Strategy {
-	case "remove":
-		delete(current, leaf)
-	case "mask":
-		current[leaf] = maskValue(value)
-	case "hash":
-		current[leaf] = hashValue(r.hashKey, value)
-	default:
-		return
+		if len(segments) == 1 {
+			switch strategy {
+			case "remove":
+				delete(typed, segment)
+			case "mask":
+				typed[segment] = maskValue(value)
+			case "hash":
+				typed[segment] = hashValue(r.hashKey, value)
+			}
+			return
+		}
+		r.applyPolicyRuleAt(value, segments[1:], strategy)
 	}
 }
 
