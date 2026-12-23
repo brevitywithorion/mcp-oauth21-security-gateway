@@ -329,3 +329,39 @@ func TestExplicitDenyOverridesAllowRegardlessOfOrder(t *testing.T) {
 		t.Fatalf("role matching evaluation = %+v, want allowed", roleAllowed)
 	}
 }
+
+func TestToolNamesAllowUppercaseAndAreCaseSensitive(t *testing.T) {
+	t.Parallel()
+
+	doc := decodeExample(t)
+	tools := doc["tools"].(map[string]any)
+	baseTool := tools["tickets.read"]
+	tools["getUser"] = baseTool
+	tools["DATA_EXPORT_v2"] = baseTool
+
+	p, err := Load(encodePolicy(t, doc))
+	if err != nil {
+		t.Fatalf("Load(uppercase tool names) error = %v", err)
+	}
+
+	readScopes := []string{"mcp:tools:read", "mcp:tools:call"}
+	args := map[string]any{"tenant": "acme-dev"}
+
+	if decision := p.Authorize("support-triage", readScopes, "getUser", args); !decision.Allowed {
+		t.Fatalf("Authorize(getUser) = %+v, want allowed", decision)
+	}
+	if decision := p.Authorize("support-triage", readScopes, "DATA_EXPORT_v2", args); !decision.Allowed {
+		t.Fatalf("Authorize(DATA_EXPORT_v2) = %+v, want allowed", decision)
+	}
+	if decision := p.Authorize("support-triage", readScopes, "getuser", args); decision.Allowed || decision.Reason != "tool_not_found" {
+		t.Fatalf("Authorize(getuser) = %+v, want denied with tool_not_found", decision)
+	}
+
+	for _, badName := range []string{"get user", ""} {
+		badDoc := decodeExample(t)
+		badDoc["tools"].(map[string]any)[badName] = baseTool
+		if _, err := Load(encodePolicy(t, badDoc)); err == nil || !strings.Contains(err.Error(), "schema validation") {
+			t.Fatalf("Load(toolName=%q) error = %v, want schema validation error", badName, err)
+		}
+	}
+}
